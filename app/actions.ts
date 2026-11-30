@@ -34,7 +34,7 @@ export async function signIn(formData: FormData) {
     redirect(next);
 }
 
-// 新規登録：確認のメールが届く（最初の1回だけ）
+// 新規登録：Confirm email が ON なら確認のメールが届く
 export async function signUp(formData: FormData) {
     const next = safeNext(formData.get("next"));
     const origin = (await headers()).get("origin");
@@ -54,6 +54,13 @@ export async function signUp(formData: FormData) {
     if (data.user?.identities?.length === 0) {
         backToLogin(next, "このメールアドレスはすでに登録されています。「ログイン」を押してください。");
     }
+
+    // Confirm email が OFF のときは、すぐログイン済みになる
+    if (data.session) {
+        revalidatePath("/", "layout");
+        redirect(next);
+    }
+
     backToLogin(next, "確認のメールを送りました。届いたメールのリンクを、このブラウザで開いてください。");
 }
 
@@ -64,4 +71,23 @@ export async function signOut() {
     // ブラウザが覚えている古いページを使わず、ログアウト後の状態で作り直す
     revalidatePath("/", "layout");
     redirect("/");
+}
+
+// メモの保存：自分の行がなければ追加、あれば上書きする
+export async function saveNote(formData: FormData) {
+    const supabase = await createClient();
+    const { data } = await supabase.auth.getClaims();
+    if (!data) {
+        redirect("/login?next=/private");
+    }
+
+    const { error } = await supabase.from("notes").upsert({
+        user_id: data.claims.sub, // ログイン中の人のID
+        content: String(formData.get("content") ?? ""),
+        updated_at: new Date().toISOString(),
+    });
+
+    const message = error ? `保存できませんでした：${error.message}` : "保存しました";
+    revalidatePath("/private");
+    redirect(`/private?message=${encodeURIComponent(message)}`);
 }
